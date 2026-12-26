@@ -23,6 +23,8 @@ import {
 } from '@/store/native-chat/drafts/native-chat-composer-draft-store'
 import { getNativeChatAgentProfile } from '../../../../shared/native-chat/input/commands/native-chat-agent-profiles'
 import type { SessionOptionsSurface } from '../../../../shared/native-chat/input/native-chat-session-options'
+import type { TuiAgent } from '../../../../shared/agent-launch/catalog/tui-agent'
+import type { NativeChatLaunchToolbar } from '../native-chat/composer/native-chat-composer-types'
 import type { AgentPickerEntry } from '../../../../shared/agent-launch/picker/agent-launch-picker'
 
 const NO_OPTIONS_SURFACE: SessionOptionsSurface = {
@@ -48,23 +50,33 @@ export function agentLaunchPromptScopeKey(entry: AgentPickerEntry): string {
   )
 }
 
-/** The chat composer as a launch's first prompt: sending it is the launch, so nothing reaches a session. */
-export function AgentLaunchPromptComposer({
-  entry,
-  composerRef,
-  disabled,
-  onLaunch
-}: {
-  entry: AgentPickerEntry
+type LaunchPromptProps = {
   composerRef: Ref<NativeChatComposerHandle>
   disabled?: boolean
   onLaunch: (prompt: string) => boolean | void | Promise<boolean>
+}
+
+/** The chat composer as a launch's first prompt: sending it is the launch, so nothing reaches a session. */
+export function LaunchPromptComposer({
+  scopeKey,
+  agent,
+  worktreeId,
+  hostId,
+  placeholder,
+  toolbar,
+  composerRef,
+  disabled,
+  onLaunch
+}: LaunchPromptProps & {
+  scopeKey: string
+  agent: TuiAgent
+  /** Whose files and skills the prompt can name. */
+  worktreeId: string | undefined
+  /** The host the agent starts on, when it is known apart from the workspace. */
+  hostId?: AgentPickerEntry['rows'][number]['executionHostId']
+  placeholder: string
+  toolbar?: NativeChatLaunchToolbar
 }): React.JSX.Element {
-  const t = useTranslate()
-  const scopeKey = agentLaunchPromptScopeKey(entry)
-  const { worktreeId } = entry
-  const hostId = entry.rows[0]?.executionHostId
-  const agent = entry.agent
   const ownerEnvironmentId = useAppStoreFields(workspaceOwnerKeys, (state) =>
     runtimeEnvironmentIdOrLocalUnlessTwin(state, worktreeId)
   )
@@ -88,6 +100,9 @@ export function AgentLaunchPromptComposer({
     }
   }, [destination])
   const { composerError, reportComposerError } = useNativeChatComposerError(NO_COMMAND_CAUSES)
+  // A page keeps its box and says itself what is missing, so the box adds no refusal of its own.
+  const keptByPage = useRef(false)
+  const onPage = toolbar !== undefined
   const transport = useMemo(
     (): NativeChatStructuredComposerTransport => ({
       capturePresentation: () => () => true,
@@ -103,6 +118,7 @@ export function AgentLaunchPromptComposer({
           : text
         const launch = ({ text }: { text: string }) => {
           const result = onLaunch(text)
+          keptByPage.current = onPage && result === false
           return result instanceof Promise ? result : result !== false
         }
         const input = { text: prompt, attachments }
@@ -133,14 +149,29 @@ export function AgentLaunchPromptComposer({
       // A launch carries text: an attached image goes by its path, as for agents without image input.
       acceptsImages: false,
       ...(worktreeId ? { worktreeId } : {}),
-      onError: reportComposerError,
+      onError: (message, detail) => {
+        if (keptByPage.current) {
+          keptByPage.current = false
+          return
+        }
+        reportComposerError(message, detail)
+      },
       runtime: runtimeEnvironmentId ? 'remote' : 'local',
       sessionId: scopeKey,
       runtimeEnvironmentId,
       keepDraftUntilAccepted: remote,
       attachmentStagingScope: runtimeEnvironmentId ? currentDraftScope(scopeKey) : undefined
     }),
-    [destination, remote, onLaunch, reportComposerError, runtimeEnvironmentId, scopeKey, worktreeId]
+    [
+      destination,
+      remote,
+      onLaunch,
+      onPage,
+      reportComposerError,
+      runtimeEnvironmentId,
+      scopeKey,
+      worktreeId
+    ]
   )
   const notices = useMemo(
     (): NativeChatComposerNotice[] =>
@@ -155,19 +186,10 @@ export function AgentLaunchPromptComposer({
           clearNativeChatComposerDraftIfUnchanged(scopeKey, submitted)
         }
       },
-      placeholder: getNativeChatAgentProfile(entry.agent)
-        ? t(
-            'agentPicker.launchPromptPlaceholder',
-            'What should {{agent}} do? / for skills, @ for files',
-            { agent: entry.label }
-          )
-        : t(
-            'agentPicker.launchPromptPlaceholderFilesOnly',
-            'What should {{agent}} do? @ for files',
-            { agent: entry.label }
-          )
+      placeholder,
+      ...(toolbar ? { toolbar } : {})
     }),
-    [entry.agent, entry.label, onLaunch, scopeKey, t]
+    [onLaunch, placeholder, scopeKey, toolbar]
   )
   return (
     <NativeChatComposer
@@ -176,11 +198,41 @@ export function AgentLaunchPromptComposer({
       paneKey={scopeKey}
       draftScopeKey={scopeKey}
       targetPtyId={null}
-      agent={entry.agent}
+      agent={agent}
       canSend={!disabled && !uploading}
       structuredTransport={transport}
       notices={notices}
       launchPrompt={launchPrompt}
+    />
+  )
+}
+
+/** An agent's launch card's first prompt. */
+export function AgentLaunchPromptComposer({
+  entry,
+  ...props
+}: LaunchPromptProps & { entry: AgentPickerEntry }): React.JSX.Element {
+  const t = useTranslate()
+  return (
+    <LaunchPromptComposer
+      {...props}
+      scopeKey={agentLaunchPromptScopeKey(entry)}
+      agent={entry.agent}
+      worktreeId={entry.worktreeId}
+      hostId={entry.rows[0]?.executionHostId}
+      placeholder={
+        getNativeChatAgentProfile(entry.agent)
+          ? t(
+              'agentPicker.launchPromptPlaceholder',
+              'What should {{agent}} do? / for skills, @ for files',
+              { agent: entry.label }
+            )
+          : t(
+              'agentPicker.launchPromptPlaceholderFilesOnly',
+              'What should {{agent}} do? @ for files',
+              { agent: entry.label }
+            )
+      }
     />
   )
 }
