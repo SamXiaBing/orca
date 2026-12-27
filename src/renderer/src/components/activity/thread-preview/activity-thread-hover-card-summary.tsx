@@ -25,13 +25,25 @@ import {
 } from '../threads/activity-thread-presentation'
 import type { AgentPaneThread } from '../threads/activity-thread-types'
 
+/** The words and marks of a list that names its threads differently from Activity. */
+export type ActivityThreadHoverCardFacts = {
+  title: string
+  workspace?: string
+  agent: string
+  agentIcon: React.ReactNode
+  status: string
+  statusMark: React.ReactNode
+}
+
 export function ActivityThreadHoverCardSummary({
   thread,
+  facts,
   settings,
   onJumpToWorkspace,
   canJumpToWorkspace
 }: {
   thread: AgentPaneThread
+  facts?: ActivityThreadHoverCardFacts
   settings: Pick<GlobalSettings, 'hostSettingOverrides'> | null | undefined
   onJumpToWorkspace?: (event: React.MouseEvent) => void
   canJumpToWorkspace?: boolean
@@ -66,7 +78,9 @@ export function ActivityThreadHoverCardSummary({
     }
     return getTranslatedExecutionHostLabel(executionHostId)
   }, [executionHostId, hostLabelOverrides, parsedHost, runtimeEnvironments, sshTargetLabels])
-  const { taskTitle, needsAttention, workspaceLabel } = activityThreadRowCopy(thread, t)
+  const { needsAttention, ...copy } = activityThreadRowCopy(thread, t)
+  const taskTitle = facts?.title ?? copy.taskTitle
+  const workspaceLabel = facts?.workspace ?? copy.workspaceLabel
   const { showWorkspace } = activityThreadRowIdentity(thread, 'none')
 
   const isKnownWorktree = useAppStore((s) =>
@@ -126,21 +140,21 @@ export function ActivityThreadHoverCardSummary({
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="inline-flex shrink-0">
-            <AgentTypeIcon agentType={thread.agentType} size={14} />
+            {facts ? facts.agentIcon : <AgentTypeIcon agentType={thread.agentType} size={14} />}
           </span>
           <span className="truncate text-[12px] font-semibold text-foreground">
-            {formatAgentTypeLabel(thread.agentType)}
+            {facts?.agent ?? formatAgentTypeLabel(thread.agentType)}
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
-          <ThreadAgentStateIndicator thread={thread} />
+          {facts ? facts.statusMark : <ThreadAgentStateIndicator thread={thread} />}
           <span
             className={cn(
               'text-[11px] font-medium capitalize',
               needsAttention ? 'text-agent-question-text' : 'text-muted-foreground'
             )}
           >
-            {threadAgentStateLabel(thread, t)}
+            {facts?.status ?? threadAgentStateLabel(thread, t)}
           </span>
           <span className="text-muted-foreground/40">•</span>
           <EventTime timestamp={thread.latestTimestamp} compact />
