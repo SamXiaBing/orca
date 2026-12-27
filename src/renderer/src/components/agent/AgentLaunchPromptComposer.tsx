@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { useAppStoreFields } from '@/store/use-app-store-keys'
 import { workspaceOwnerKeys } from '@/lib/workspace/ownership/worktree-runtime-owner-state'
-import { parseExecutionHostId } from '#shared/execution-host/execution-host'
+import { parseExecutionHostId, type ExecutionHostId } from '#shared/execution-host/execution-host'
 import { getNativeChatStagedFilePaths } from '@/store/native-chat/drafts/native-chat-draft-attachment-staging'
 import { stagedInputPaths } from '@/store/native-chat/drafts/native-chat-staged-upload-queue'
 import { uploadLaunchPromptFiles } from './launch-prompt-attachments'
@@ -78,10 +78,9 @@ export function LaunchPromptComposer({
   agent: TuiAgent
   /** Whose files and skills the prompt can name. */
   worktreeId: string | undefined
-  /** The host the agent starts on, when it is known apart from the workspace. */
-  hostId?: AgentPickerEntry['rows'][number]['executionHostId']
   /** Attaches files to the draft while no workspace on this machine is known yet. */
   holdsFiles?: boolean
+  hostId?: ExecutionHostId | null
   placeholder: string
   toolbar?: NativeChatLaunchToolbar
 }): React.JSX.Element {
@@ -111,6 +110,10 @@ export function LaunchPromptComposer({
   // A page keeps its box and says itself what is missing, so the box adds no refusal of its own.
   const keptByPage = useRef(false)
   const onPage = toolbar !== undefined
+  const stagingScope =
+    holdsFiles || runtimeEnvironmentId || (onPage && hostId === 'local' && worktreeId)
+      ? currentDraftScope(scopeKey)
+      : undefined
   const transport = useMemo(
     (): NativeChatStructuredComposerTransport => ({
       capturePresentation: () => () => true,
@@ -126,10 +129,10 @@ export function LaunchPromptComposer({
               .join('\n')}`
           : text
         const input = { text: prompt, attachments }
-        const launch = ({ text, attachments }: Pick<typeof input, 'text' | 'attachments'>) => {
+        const launch = ({ text, attachments: images }: typeof input) => {
           const result = onLaunch(
             text,
-            attachments.map(({ id, path, connectionId }) => ({
+            images.map(({ id, path, connectionId }) => ({
               id,
               path,
               ...(connectionId ? { connectionId } : {})
@@ -165,6 +168,8 @@ export function LaunchPromptComposer({
       // A launch card carries text: an attached image goes by its path, as for agents without image input.
       acceptsImages: onPage,
       ...(worktreeId ? { worktreeId } : {}),
+      keepDraftUntilAccepted: remote,
+      attachmentStagingScope: stagingScope,
       onError: (message, detail) => {
         if (keptByPage.current) {
           keptByPage.current = false
@@ -174,18 +179,12 @@ export function LaunchPromptComposer({
       },
       runtime: runtimeEnvironmentId ? 'remote' : 'local',
       sessionId: scopeKey,
-      runtimeEnvironmentId,
-      keepDraftUntilAccepted: remote,
-      attachmentStagingScope: holdsFiles
-        ? scopeKey
-        : runtimeEnvironmentId
-          ? currentDraftScope(scopeKey)
-          : undefined
+      runtimeEnvironmentId
     }),
     [
       destination,
-      holdsFiles,
       remote,
+      stagingScope,
       onLaunch,
       onPage,
       reportComposerError,
